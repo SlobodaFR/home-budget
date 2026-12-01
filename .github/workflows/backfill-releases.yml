@@ -1,6 +1,7 @@
 # Outil ponctuel de la convention `release-versioning` : crée les releases GitHub des versions du backfill (minor/major + dernière), avec GITHUB_TOKEN.
 # À lancer à la main (workflow_dispatch) APRÈS le merge de la PR de convention. Une release créée avec GITHUB_TOKEN ne déclenche aucun workflow ;
 # avec un jeton personnel, chaque release relancerait le workflow du commit de son tag (ancien `release: published` : reconstruction d'une ancienne image).
+# release-version.mjs refuse tout jeton qui n'est pas le GITHUB_TOKEN d'Actions (format ghs_) : ne pas remplacer `github.token` ci-dessous par un secret personnel.
 # Relançable : les releases existantes sont conservées.
 name: Backfill releases
 

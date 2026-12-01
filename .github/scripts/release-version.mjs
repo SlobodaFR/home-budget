@@ -7,7 +7,7 @@
 //   node release-version.mjs next            version suivante (stdout ; GITHUB_OUTPUT : version, tag, previous, reused)
 //   node release-version.mjs publish <X.Y.Z> tag annoté vX.Y.Z sur HEAD, poussé, + release GitHub (sauter si elle existe)
 //   node release-version.mjs notes <de> <à>  notes de release : commits first-parent de (de, à]
-//   node release-version.mjs backfill-releases  releases GitHub des tags posés par le backfill (minor/major + dernier), via GITHUB_TOKEN (workflow backfill-releases.yml)
+//   node release-version.mjs backfill-releases  releases GitHub des tags posés par le backfill (minor/major + dernier), via le GITHUB_TOKEN d'Actions (jeton `ghs_`, workflow backfill-releases.yml)
 import { execFileSync } from 'node:child_process';
 import { appendFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
@@ -152,9 +152,23 @@ export function releasePlan(cwd, until = 'HEAD') {
 }
 
 /**
- * Crée les releases rétroactives manquantes (`--latest=false`, relançable). À exécuter dans Actions avec GITHUB_TOKEN (workflow backfill-releases.yml) :
- * une release créée avec GITHUB_TOKEN ne déclenche aucun workflow, alors qu'avec un jeton personnel chaque release lance le workflow du commit du tag
- * (ancien `release: published` → reconstruction d'une ancienne image).
+ * Garde de `backfill-releases` : une release créée avec le GITHUB_TOKEN d'Actions ne déclenche aucun workflow, alors qu'avec un jeton personnel
+ * chaque release lance le workflow du commit du tag (ancien `release: published` → reconstruction d'une ancienne image). Le risque est donc le type
+ * de jeton, pas l'environnement : on vérifie le jeton que `gh` utilisera (GH_TOKEN, sinon GITHUB_TOKEN ; sans les deux, `gh` retombe sur la connexion
+ * personnelle locale) et exige le format `ghs_` des jetons d'installation (les personnels sont ghp_, github_pat_, gho_, ghu_), en plus de GITHUB_ACTIONS
+ * (message clair hors Actions). Limite connue, sans test fiable : un jeton d'App GitHub (aussi `ghs_`) déclencherait les workflows ; ne pas en fournir ici.
+ * Le jeton n'est jamais affiché. `backfillReleases()` reste pure : ses deux appelants (CLI et scripts/backfill-versions.mjs) appellent cette garde.
+ */
+export function assertBackfillToken(env = process.env) {
+  if (!env.GITHUB_ACTIONS) throw new Error('à lancer via le workflow « Backfill releases » (workflow_dispatch, backfill-releases.yml) : une release créée avec un jeton personnel déclenche les `release: published` des anciens commits');
+  const token = env.GH_TOKEN || env.GITHUB_TOKEN;
+  if (!token) throw new Error('aucun jeton dans GH_TOKEN/GITHUB_TOKEN : gh utiliserait la connexion personnelle. Définir `GH_TOKEN: ${{ github.token }}` dans le job');
+  if (!token.startsWith('ghs_')) throw new Error("le jeton GH_TOKEN/GITHUB_TOKEN n'est pas le GITHUB_TOKEN d'Actions (jeton personnel ghp_/github_pat_/gho_/ghu_ ou format inconnu) : utiliser `${{ github.token }}`. Un jeton d'App GitHub (ghs_) déclencherait aussi les workflows : ne pas en utiliser ici");
+}
+
+/**
+ * Crée les releases rétroactives manquantes (`--latest=false`, relançable). À exécuter dans Actions avec le GITHUB_TOKEN (workflow backfill-releases.yml),
+ * après `assertBackfillToken()` (non appelée ici : la fonction reste pure et testable avec un `gh` factice).
  */
 export function backfillReleases(cwd, { gh = 'gh', until = 'HEAD' } = {}) {
   const run = (input, ...args) => execFileSync(gh, args, { cwd, encoding: 'utf8', input, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -185,7 +199,7 @@ function main() {
       const r = publish(cwd, args[0]);
       console.log(`[release-version] ${r.tag} : tag poussé, release ${r.release}`);
     } else if (cmd === 'backfill-releases') {
-      if (!process.env.GITHUB_ACTIONS) throw new Error('à lancer dans Actions (workflow backfill-releases.yml, GITHUB_TOKEN) : une release créée avec un jeton personnel déclencherait les workflows des anciens commits');
+      assertBackfillToken();
       const r = backfillReleases(cwd);
       console.log(`[release-version] releases : ${r.made} créées, ${r.kept} déjà présentes`);
     } else if (cmd === 'notes' && args.length === 2) {
